@@ -110,6 +110,17 @@ cat >"$T/config.json" <<EOF
         "cc-slow": {}, "cc-empty": {}
       }
     },
+    "cct": {
+      "claude_code": true, "tools": ["read", "write", "exec"],
+      "models": {
+        "cc-tool": {}, "cc-maxturns": {},
+        "cc-readonly": { "id": "cc-tool", "tools": ["read"] }
+      }
+    },
+    "ccd": {
+      "claude_code": true, "tools": ["read", "write", "exec"], "allow_danger": true,
+      "models": { "cc-danger": { "id": "cc-tool" } }
+    },
     "danger": {
       "endpoint": "http://127.0.0.1:$PORT/v1", "default_model": "reader", "allow_danger": true,
       "tools": ["read", "write", "exec"],
@@ -604,12 +615,8 @@ bad "claude_code with temperature" '{"gateways": {"a": {"claude_code": true, "te
 	'gateway "a": "temperature" cannot be used with "claude_code"'
 bad "claude_code model with max_tokens" '{"gateways": {"a": {"claude_code": true, "models": {"m": {"max_tokens": 9}}}}}' \
 	'model "a/m": "max_tokens" cannot be used with "claude_code"'
-bad "claude_code granting tools" '{"gateways": {"a": {"claude_code": true, "tools": ["read"], "models": {"m": {}}}}}' \
-	'a "claude_code" gateway cannot grant "tools"'
 bad "claude_code granting mcp" '{"gateways": {"a": {"claude_code": true, "mcp_servers": ["x"], "models": {"m": {}}}}}' \
 	'a "claude_code" gateway cannot grant "mcp_servers"'
-bad "claude_code granting -y" '{"gateways": {"a": {"claude_code": true, "allow_danger": true, "models": {"m": {}}}}}' \
-	'a "claude_code" gateway cannot grant "allow_danger"'
 bad "claude_code model widening tools" '{"gateways": {"a": {"claude_code": true, "models": {"m": {"tools": ["read"]}}}}}' \
 	'"tools" lists "read", which gateway "a" does not allow'
 bad "claude_code not a boolean" '{"gateways": {"a": {"claude_code": "yes", "models": {"m": {}}}}}' \
@@ -646,6 +653,92 @@ err_has "-r on claude_code" '-r cannot be used with cc/cc-answer: its "tools" do
 out=$(PATH=/usr/bin:/bin "$QQ" -p cc-answer hi 2>&1 </dev/null); rc=$?
 expect_rc "claude missing" 1; out_has "claude missing" "claude not found: install Claude Code or put it on PATH"
 q -l;  out_line "-l lists a claude_code model" cc/cc-answer "tools=none  mcp=none  danger=no"
+out_line "-l lists a claude_code model's tools" cct/cc-tool "tools=read,write,exec  mcp=none  danger=no"
+out_line "-l lists a claude_code model's allow_danger" ccd/cc-danger "tools=read,write,exec  mcp=none  danger=yes"
+
+# --- claude_code gateway with -r/-w/-x/-y (qq --tool-server) ---------------------
+# The mock claude talks MCP to the tool server named in --mcp-config. Its
+# prompt is a list of steps: "LIST", or "CALL name {json}", separated by " ;; ".
+# qtty_late SECS ANSWERS ARGS...: qtty, but the answers are typed after SECS seconds
+qtty_late() {
+	local delay=$1 answers=$2; shift 2
+	(cd "$W" && { sleep "$delay"; printf '%b' "$answers"; sleep 1; } |
+		script -qec "$(printf '%q ' "$QQ" "$@")" /dev/null >"$T/tty.out" 2>&1); rc=$?
+	out=$(tr -d '\r' <"$T/tty.out"); err=$out
+}
+qws -p cc-answer hi
+out=$(claude_run '"--mcp-config" in d["argv"]');  out_is "no tool server without a tool flag" "False"
+
+qws -p cc-tool -r 'LIST'
+expect_rc "claude_code -r" 0; out_is "-r offers qq's read tools" "TOOLS read_file,list_directory,search_files"
+out=$(claude_flag --tools);              out_is "Claude Code's own tools stay off with -r" ""
+out=$(claude_flag --allowedTools);       out_is "qq's tools are pre-approved in claude" "mcp__qq__*"
+out=$(claude_flag --max-turns);          out_is "the round cap becomes --max-turns" "21"
+out=$(claude_run 'json.loads(d["argv"][d["argv"].index("--mcp-config") + 1])["mcpServers"]["qq"]["command"]')
+out_is "claude runs this qq as the tool server" "$QQ"
+out=$(claude_run '" ".join(json.loads(d["argv"][d["argv"].index("--mcp-config") + 1])["mcpServers"]["qq"]["args"][:5])')
+out_is "the tool server gets the model and flags" "--tool-server -p cct/cc-tool -r -t"
+qws -p cc-tool -rwx 'LIST'
+out_is "-rwx offers every tool" "TOOLS read_file,list_directory,search_files,write_file,edit_file,run_command"
+
+qws -p cc-tool -r 'CALL read_file {"path": "notes.txt"}'
+expect_rc "claude_code read_file" 0
+out_has "claude_code read_file result" "read_file: "; out_has "claude_code read_file content" "beta needle line"
+err_has "the tool server's stderr reaches qq's" "qq: read_file notes.txt"
+qws -p cc-tool -r 'CALL read_file {"path": "../secret.txt"}'
+out_has "a read outside the directory needs approval" "read_file [error]: error: not done: there is no terminal"
+qws -p cc-tool -w 'CALL write_file {"path": "cc.txt", "content": "x"}'
+out_has "a write with no terminal is refused" "write_file [error]: error: not done: there is no terminal"
+true_that "the refused write did nothing" [ ! -e "$W/cc.txt" ]
+qtty 'y\n' -p cc-tool -w 'CALL write_file {"path": "cc.txt", "content": "from claude"}'
+expect_rc "an approved write" 0; out_has "the question is asked on the terminal" "qq: the model wants to write cc.txt"
+true_that "the approved write happened" [ "$(cat "$W/cc.txt")" = "from claude" ]
+qtty 'n\n' -p cc-tool -x 'CALL run_command {"command": "touch ran.txt"}'
+out_has "a denied command" "error: the user denied this"
+true_that "the denied command did nothing" [ ! -e "$W/ran.txt" ]
+qtty 'y\n' -p cc-tool -x 'CALL run_command {"command": "touch ran.txt"} ;; CALL run_command {"command": "touch ran.txt"}'
+out_has "a repeated call is answered from the history" "you already called run_command with exactly these arguments"
+true_that "the approved command ran" [ -e "$W/ran.txt" ]
+rm -f "$W/ran.txt" "$W/cc.txt"
+
+# Only the tools the flags asked for and the model allows.
+qws -p cc-tool -r 'CALL write_file {"path": "cc.txt", "content": "x"}'
+out_has "a tool not asked for is refused" "error: write_file is not enabled"
+qws -p cc-readonly -w go;                expect_rc "-w on a read-only claude_code model" 2
+err_has "-w on a read-only claude_code model" '-w cannot be used with cct/cc-readonly: its "tools" do not include "write"'
+qws -p cc-tool -y -x go;                 expect_rc "-y without allow_danger" 2
+err_has "-y without allow_danger" '-y cannot be used with cct/cc-tool: "allow_danger" is not true for it'
+qws -p cc-danger -y -x 'CALL run_command {"command": "echo yes-ran"}'
+expect_rc "-y on a claude_code model" 0; out_has "-y runs the command" "yes-ran"
+err_has "-y still shows what it allowed" "Allowed by -y."
+
+# Waiting at an approval prompt doesn't count against -t, here as on HTTP gateways.
+qtty_late 3 'y\n' -t 2 -p cc-tool -w 'CALL write_file {"path": "late.txt", "content": "late"}'
+expect_rc "approval time doesn't count against -t" 0
+true_that "the late-approved write happened" [ "$(cat "$W/late.txt" 2>/dev/null)" = "late" ]
+rm -f "$W/late.txt"
+
+q -p cc-maxturns -r go;                  expect_rc "claude reaches --max-turns" 1
+err_has "claude reaches --max-turns" "model still calling tools after 20 rounds"
+
+# Run by hand, the tool server checks the config again rather than trusting its flags.
+ts() { out=$(printf '' | "$QQ" --tool-server "$@" 2>"$T/stderr"); rc=$?; err=$(<"$T/stderr"); }
+ts -p cct/cc-readonly -w;                expect_rc "tool server refuses an ungranted tool" 2
+err_has "tool server refuses an ungranted tool" "cct/cc-readonly is not allowed the tools asked for"
+ts -p cct/cc-tool -x -y;                 expect_rc "tool server refuses an ungranted -y" 2
+err_has "tool server refuses an ungranted -y" '-y cannot be used with cct/cc-tool'
+ts -p local/test-model -r;               expect_rc "tool server only serves claude_code models" 2
+err_has "tool server only serves claude_code models" 'is not on a "claude_code" gateway'
+ts -r;                                   expect_rc "tool server needs -p" 2; err_has "tool server needs -p" "usage: qq --tool-server"
+ts -p cct/cc-tool -r;                    expect_rc "tool server ends when stdin does" 0
+
+rm -f "$T/cc-tools.log"
+qws -L "$T/cc-tools.log" -p cc-tool -r 'CALL read_file {"path": "notes.txt"}'
+out=$(<"$T/cc-tools.log")
+out_has "-L has the tool server's start" "tool-server start pid="
+out_has "-L has the tool server's calls" "tool-call read_file"
+out_has "-L has the mcp config" "claude-mcp-config "
+true_that "no FIFO directories are left behind" [ -z "$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'qq-??????' -newer "$T/config.json" 2>/dev/null)" ]
 
 # --- -y (skip approval) ----------------------------------------------------
 

@@ -114,12 +114,24 @@ static void terminate(pid_t pid, int *status)
 int proc_run(const char *const argv[], const char *input, size_t input_len,
 	     size_t max_output, long long deadline_ms, struct proc *p, char *err, size_t errlen)
 {
+	return proc_run_watch(argv, input, input_len, max_output, deadline_ms, NULL, 0, p,
+			      err, errlen);
+}
+
+int proc_run_watch(const char *const argv[], const char *input, size_t input_len,
+		   size_t max_output, long long deadline_ms, const struct proc_watch *watch,
+		   size_t nwatch, struct proc *p, char *err, size_t errlen)
+{
 	int in[2] = {-1, -1}, out[2] = {-1, -1}, ep[2] = {-1, -1};
 	int rc = PROC_ERROR, timed_out = 0, broken = 0;
 	size_t off = 0;
 	pid_t pid;
 
 	*p = (struct proc){0};
+	if (nwatch > PROC_WATCH_MAX) {
+		snprintf(err, errlen, "too many descriptors to watch");
+		return PROC_ERROR;
+	}
 	if (cloexec_pipe(in) || cloexec_pipe(out) || cloexec_pipe(ep)) {
 		snprintf(err, errlen, "pipe: %s", strerror(errno));
 		goto out;
@@ -155,8 +167,8 @@ int proc_run(const char *const argv[], const char *input, size_t input_len,
 	/* Feed stdin and collect stdout/stderr concurrently so neither side
 	 * can block on a full pipe. */
 	while (out[0] >= 0 || ep[0] >= 0) {
-		struct pollfd pfd[3];
-		nfds_t n = 0;
+		struct pollfd pfd[3 + PROC_WATCH_MAX];
+		nfds_t n = 0, first_watch;
 		long long left = deadline_ms - proc_now_ms();
 
 		if (left <= 0) {
@@ -169,6 +181,9 @@ int proc_run(const char *const argv[], const char *input, size_t input_len,
 			pfd[n++] = (struct pollfd){ .fd = out[0], .events = POLLIN };
 		if (ep[0] >= 0)
 			pfd[n++] = (struct pollfd){ .fd = ep[0], .events = POLLIN };
+		first_watch = n;
+		for (size_t i = 0; i < nwatch; i++)
+			pfd[n++] = (struct pollfd){ .fd = watch[i].fd, .events = POLLIN };
 
 		if (poll(pfd, n, left > INT_MAX ? INT_MAX : (int)left) < 0) {
 			if (errno == EINTR)
@@ -180,7 +195,11 @@ int proc_run(const char *const argv[], const char *input, size_t input_len,
 		for (nfds_t i = 0; i < n; i++) {
 			if (!pfd[i].revents)
 				continue;
-			if (pfd[i].fd == in[1]) {
+			if (i >= first_watch) {
+				const struct proc_watch *w = &watch[i - first_watch];
+
+				w->ready(w->fd, &deadline_ms, w->arg);
+			} else if (pfd[i].fd == in[1]) {
 				ssize_t w = write(in[1], input + off, input_len - off);
 
 				if (w > 0)

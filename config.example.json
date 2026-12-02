@@ -31,6 +31,7 @@
       "claude_code": true,
       "default_model": "sonnet",
       "timeout": 300,
+      "tools": ["read"],
       "models": { "haiku": {}, "sonnet": {}, "opus": {} }
     }
   }

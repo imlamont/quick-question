@@ -342,6 +342,7 @@ already signed in with, so `claude` has to be installed and on `PATH`:
   "claude_code": true,
   "default_model": "sonnet",
   "timeout": 300,
+  "tools": ["read", "write", "exec"],
   "models": { "haiku": {}, "sonnet": {}, "opus": {} }
 }
 ```
@@ -353,11 +354,19 @@ prompt replaces Claude Code's own, and the prompt and any piped input go to
 sessions are all turned off for the call, so it answers like any other model.
 It still reads your `CLAUDE.md` files, as `claude` always does.
 
-`claude -p` gives `qq` no way to run its tools or pass on sampling settings,
-so a `claude_code` gateway can't have `endpoint`, `api_key_env`, `temperature`,
-`max_tokens`, `tools`, `mcp_servers` or `allow_danger: true`, and `-r`, `-w`,
-`-x` and `-y` are refused for its models. Answers take a few seconds longer
-than a direct API call, because each one starts `claude` afresh.
+`-r`, `-w`, `-x` and `-y` work here as on any gateway, once the gateway grants
+them with `tools` and `allow_danger`. Claude doesn't get Claude Code's own
+tools. Instead `claude` starts `qq --tool-server` as its only MCP server, and
+that is `qq` running its own tools: the same approval questions on the
+terminal, the same limits, and the same lines on stderr and in the `-L` log.
+Time spent answering a question doesn't count against `-t`. A model that is
+still calling tools after 20 rounds is stopped, as on other gateways.
+
+`claude -p` has no way to pass on sampling settings, and LiteLLM MCP servers
+are only reachable through LiteLLM, so a `claude_code` gateway can't have
+`endpoint`, `api_key_env`, `temperature`, `max_tokens` or `mcp_servers`.
+Answers take a few seconds longer than a direct API call, because each one
+starts `claude` afresh.
 
 ### Top level
 

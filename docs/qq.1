@@ -396,22 +396,35 @@ the system prompt replaces Claude Code's, and the prompt goes to
 on standard input.
 Claude Code's tools, MCP servers, slash commands and saved sessions are turned
 off.
-Such a gateway may not set
+With
+.BR \-r ,
+.B \-w
+or
+.BR \-x ,
+.B claude
+instead runs
+.B qq \-\-tool\-server
+as its only MCP server, so the tools, their approval on the terminal, their
+limits and their logging are
+.BR qq 's
+own, and time spent at an approval question doesn't count against
+.BR \-t .
+Such a gateway grants
+.B tools
+and
+.B allow_danger
+like any other, but may not set
 .BR endpoint ,
 .BR api_key_env ,
 .BR temperature ,
-.BR max_tokens ,
-.BR tools ,
-.B mcp_servers
+.B max_tokens
 or
-.BR "allow_danger: true" ,
-so
-.BR \-r ,
-.BR \-w ,
-.B \-x
-and
-.B \-y
-are refused for its models.
+.BR mcp_servers .
+.B \-\-tool\-server
+is started by
+.BR claude ,
+not typed; it loads the configuration again and refuses any flag the model
+isn't granted.
 .SH FILES
 .TP
 .I ~/.config/qq/config.json

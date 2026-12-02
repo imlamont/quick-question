@@ -6,6 +6,7 @@
 #include "prompt.h"
 #include "qq.h"
 #include "tools.h"
+#include "toolserver.h"
 
 #include <cjson/cJSON.h>
 #include <curl/curl.h>
@@ -60,6 +61,19 @@ static int parse_timeout(const char *s, long *out)
 	return 0;
 }
 
+/* How claude should run this qq as its tool server. A path is made absolute;
+ * a bare name was found through PATH, and claude has the same PATH. malloc'd. */
+static char *self_path(const char *argv0)
+{
+	char *path = strchr(argv0, '/') ? realpath(argv0, NULL) : NULL;
+
+	if (!path && !(path = strdup(argv0))) {
+		fputs("qq: out of memory\n", stderr);
+		exit(1);
+	}
+	return path;
+}
+
 int main(int argc, char **argv)
 {
 	const char *opt_model = NULL, *opt_default = NULL, *opt_system = NULL;
@@ -68,11 +82,17 @@ int main(int argc, char **argv)
 	const char *parts[7];
 	long opt_timeout = 0, timeout;
 	int opt_context = 0, opt_tools = 0, opt_list = 0, ch, r, rc = 2;
-	char err[1024] = "", *path = NULL, *reply = NULL, *text;
+	char err[1024] = "", *path = NULL, *reply = NULL, *text, *path_self = NULL;
 	struct buf prompt = {0}, input = {0}, context = {0}, tools = {0}, sys = {0}, user = {0};
 	struct buf list = {0};
 	struct config cfg = {0};
 	struct profile prof;
+	struct claude_tools ctools;
+
+	/* Checked before getopt, so it can't be mistaken for a prompt and qq's own
+	 * options are left as they are. */
+	if (argc > 1 && !strcmp(argv[1], "--tool-server"))
+		return tool_server(argc - 1, argv + 1);
 
 	/* '+' stops at the first non-option, so "qq how do I ls -la" keeps -la. */
 	while ((ch = getopt(argc, argv, "+hlvcrwxyd:p:s:t:L:")) != -1) {
@@ -239,7 +259,13 @@ int main(int argc, char **argv)
 
 	rc = 1;
 	if (prof.claude_code) {
-		reply = claude_ask(&prof, sys.data, user.data, timeout, err, sizeof err);
+		ctools = (struct claude_tools){
+			.enabled = opt_tools,
+			.skip_approval = opt_yes,
+			.self = path_self = self_path(argv[0]),
+			.log = opt_log,
+		};
+		reply = claude_ask(&prof, sys.data, user.data, &ctools, timeout, err, sizeof err);
 	} else {
 		if (curl_global_init(CURL_GLOBAL_DEFAULT)) {
 			snprintf(err, sizeof err, "curl initialization failed");
@@ -276,6 +302,7 @@ out:
 	log_close();
 	free(reply);
 	free(path);
+	free(path_self);
 	config_free(&cfg);
 	buf_free(&prompt);
 	buf_free(&input);

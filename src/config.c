@@ -263,14 +263,13 @@ static int parse_gateway(const cJSON *obj, struct gateway *g, char *err, size_t 
 	if (g->mcp_servers && !cJSON_GetArraySize(g->mcp_servers))
 		g->mcp_servers = NULL;
 	if (g->claude_code) {
-		/* qq's tools and MCP calls go through the chat completions loop, which
-		 * claude -p doesn't have; Claude Code's own tools are switched off. */
+		/* Local tools reach claude through qq's tool server, but LiteLLM's
+		 * MCP servers are reached through a LiteLLM gateway, which this isn't. */
 		if (check_claude_code(obj, where, err, errlen))
 			return -1;
-		if (g->tools || g->mcp_servers || g->allow_danger)
+		if (g->mcp_servers)
 			return fail(err, errlen,
-				    "%sa \"claude_code\" gateway cannot grant \"%s\"", where,
-				    g->tools ? "tools" : g->mcp_servers ? "mcp_servers" : "allow_danger");
+				    "%sa \"claude_code\" gateway cannot grant \"mcp_servers\"", where);
 	} else if (!g->endpoint) {
 		return fail(err, errlen, "%sa gateway requires \"endpoint\"", where);
 	}

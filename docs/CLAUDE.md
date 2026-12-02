@@ -58,17 +58,19 @@ Report actual test output. Don't claim a result you didn't run.
 | `src/config.c` | config path lookup, cJSON parse and validation of gateways and their models, the tools/mcp_servers/allow_danger narrowing rules, `config_profile` (selection), `config_list` (`-l`), `config_set_default` (mkstemp, fsync, rename; follows symlinks, keeps file mode; saves the qualified `gateway/model`) |
 | `src/prompt.c` | system-prompt layering, `-c` environment line, `<stdin>` wrapping, reply cleanup (`<think>` block, trimming) |
 | `src/openai.c` | builds the chat request and runs the tool loop (at most `QQ_MAX_TOOL_ROUNDS`). Local tool calls go to `tools_call`, others to `mcp_call`. Time spent at approval prompts extends the deadline. Keeps a `struct history` of local calls already answered, so repeats are replayed instead of redone. |
-| `src/claude.c` | `claude_ask` for `claude_code` gateways: runs `claude -p` through `proc_run` with Claude Code's tools, MCP, slash commands and sessions off, prompt on stdin, `--output-format json`, and turns `result`/`is_error`, stderr or the exit status into the answer or the error |
+| `src/claude.c` | `claude_ask` for `claude_code` gateways: runs `claude -p` through `proc_run_watch` with Claude Code's tools, MCP, slash commands and sessions off, prompt on stdin, `--output-format json`, and turns `result`/`is_error`/`errors`, stderr or the exit status into the answer or the error. With `-r`/`-w`/`-x` it also sets up the FIFOs and the `--mcp-config` for the tool server. |
+| `src/toolserver.c` | `qq --tool-server`: `tools_call` as a line-delimited JSON-RPC MCP server for `claude` (initialize, ping, tools/list from `tools_add_defs`, tools/call through the history) |
+| `src/history.c` | `struct history` of tool calls already answered, shared by `openai.c` and `toolserver.c` |
 | `src/http.c` | one reused libcurl handle, JSON POST, one deadline for the whole call, error-message extraction |
 | `src/mcp.c` | LiteLLM MCP: `tools` array, `<server>-<tool>` name mapping, `POST /mcp-rest/tools/call`, result text |
 | `src/tools.c` | local tools for `-r`/`-w`/`-x`: OpenAI function definitions, the prompt note, dispatch, `tools_inside_cwd` confinement, `/dev/tty` approval, previews with control characters scrubbed, stderr log |
-| `src/proc.c` | child processes for `run_command` and `claude -p`: pipes, `fork`/`execvp`, `poll` loop, per-stream output cap, deadline, SIGTERM then SIGKILL; `proc_now_ms` monotonic clock |
+| `src/proc.c` | child processes for `run_command` and `claude -p`: pipes, `fork`/`execvp`, `poll` loop, per-stream output cap, deadline, SIGTERM then SIGKILL; `proc_now_ms` monotonic clock. `proc_run_watch` also polls up to two extra fds whose handlers may move the deadline. |
 | `src/log.c` | the `-L` debug log: one timestamped line per event, escaping, flushed per entry. A no-op until `log_open` succeeds, which is what lets the logging calls sit anywhere without a guard. |
 | `src/buf.c` | growable NUL-terminated buffer; out of memory is fatal |
 | `src/qq.h` | version, limits, default timeout, round cap |
 | `tests/unit.c` | CHECK/STREQ unit tests for buf, prompt, config, URLs, MCP, tool and log helpers |
 | `tests/run.sh` | integration tests against the real binary |
-| `tests/mock_claude.py` | stand-in `claude`, linked into `$T/bin` at the front of `PATH`; `--model` picks the behavior: `cc-error`, `cc-junk`, `cc-slow`, `cc-empty`, anything else replies `claude says <model>`. Each run's argv and stdin go to `$QQ_MOCK_CLAUDE_LOG`. |
+| `tests/mock_claude.py` | stand-in `claude`, linked into `$T/bin` at the front of `PATH`; `--model` picks the behavior: `cc-error`, `cc-junk`, `cc-slow`, `cc-empty`, `cc-maxturns`, `cc-tool` (an MCP client of the real tool server, driven by `LIST` and `CALL name {json}` steps in the prompt, separated by ` ;; `), anything else replies `claude says <model>`. Each run's argv and stdin go to `$QQ_MOCK_CLAUDE_LOG`. |
 | `tests/mock_openai.py` | chat and MCP mock; `model` (the id qq sends, not a config key) picks the behavior: `empty`, `unauthorized`, `garbage`, `thinker`, `slow`, `tooler`, `twotools`, `looper`, `writeloop`, `readloop`, `mixloop`, `rereader`, the local-tool callers in `LOCAL`, anything else replies `hello from <model>`. Every request is appended to a JSON-lines log. |
 
 - **Debug log** (`src/log.c`, `-L`):
@@ -160,14 +162,44 @@ Report actual test output. Don't claim a result you didn't run.
   - No endpoint: `qq.c` calls `claude_ask` instead of `openai_ask`, and curl is
     never initialized. `struct profile` has `claude_code` set and `endpoint`
     NULL; the `-L` model line says `endpoint=claude-code`.
-  - `claude -p` has no tool loop qq can drive and no sampling flags, so
+  - `claude -p` has no sampling flags and can't reach LiteLLM's MCP servers, so
     `check_claude_code` in `config.c` rejects `endpoint`, `api_key_env`,
     `temperature` and `max_tokens` on the gateway or its models, and
-    `parse_gateway` rejects granting `tools`, `mcp_servers` or `allow_danger`.
-    The existing narrowing rules then refuse `-r`/`-w`/`-x`/`-y`.
-  - Claude Code's own tools stay off (`--tools ""`, `--strict-mcp-config`).
-    Turning them on would let it read, write and run things without qq's
-    approval prompts, which is what the rules above protect.
+    `parse_gateway` rejects `mcp_servers`. `tools` and `allow_danger` are
+    granted and narrowed as on any gateway.
+  - Claude Code's own tools stay off (`--tools ""`, `--strict-mcp-config`),
+    always. They would read, write and run things without qq's approval
+    prompts. `-r`/`-w`/`-x` give claude qq's tools instead, through the tool
+    server below.
+- **Tool server** (`qq --tool-server`, `src/toolserver.c`), for a
+  `claude_code` model run with `-r`/`-w`/`-x`:
+  - `claude.c` passes `--mcp-config` naming this qq (`self_path` in `qq.c`:
+    `realpath` of argv[0], or the bare name found on PATH) with `--tool-server
+    -p gateway/model -<flags> -t secs [-L log] -F dir`, plus `--allowedTools
+    mcp__qq__*` (claude -p can't ask; qq's server does) and `--max-turns
+    QQ_MAX_TOOL_ROUNDS+1`; `error_max_turns` becomes qq's usual "still calling
+    tools" error.
+  - `--tool-server` is checked in `main` before getopt. The server loads the
+    config again and refuses (exit 2) a model that isn't `claude_code`, a tool
+    flag the model isn't granted, or `-y` without `allow_danger`. Keep that
+    check: it is what stops a hand-typed `--tool-server -y` getting round
+    `allow_danger`.
+  - claude closes inherited fds before starting MCP servers (checked with
+    Claude Code 2.1.334), so the server reaches qq through two FIFOs in a
+    `mkdtemp` directory: `err`, which the server `dup2`s onto its stderr
+    (claude would otherwise swallow what `tools.c` prints there, including
+    the `-y` notices), and `wait`. qq holds its own write end of each, so an
+    idle FIFO never polls as hangup, and removes the directory afterwards.
+  - On `wait`, `tools.c` (via `tools_report_approvals`) writes `ask` when it
+    puts a question to the terminal and the milliseconds taken once answered.
+    qq pushes its deadline out by `APPROVAL_TIMEOUT_MS` on `ask` and takes
+    back the unused part on the answer. Reporting only the total afterwards
+    is not enough: claude would be killed while the question is still open.
+  - The server's `/dev/tty` prompts work because claude leaves its MCP
+    servers in qq's session. It inherits qq's environment and working
+    directory, so `tools_inside_cwd` and `run_command` behave as usual.
+  - The `-L` log is opened again by the server in append mode, so its
+    `tool-server`, `tool-call` and `approval` lines interleave with qq's.
   - It can't use `--bare`: that mode reads only `ANTHROPIC_API_KEY`, never the
     signed-in account, which is the whole point of the gateway.
   - The prompt goes on stdin, because piped input can be up to 1 MiB, past the
@@ -276,6 +308,10 @@ Report actual test output. Don't claim a result you didn't run.
   then check what `claude` was given with `claude_run 'EXPR'` (`d["argv"]`,
   `d["stdin"]`) or `claude_flag --model`. A new behavior is a new `--model` in
   `tests/mock_claude.py`. Tests never run the real `claude`.
+- Tool server: use `cct/cc-tool` (or `ccd/cc-danger` for `-y`) with `qws` or
+  `qtty`, and a prompt of steps such as `'CALL read_file {"path": "notes.txt"}'`.
+  `qtty_late SECS ANSWERS ARGS` types the answers late, to test that approval
+  time doesn't count against `-t`. `ts ARGS` runs `qq --tool-server` directly.
 - Integration tests must not reach real services or touch files outside
   their temp directory. Use the mock. Real-endpoint checks are manual and
   recorded in docs/TESTING.md. Real LiteLLM runs may use up a daily upstream

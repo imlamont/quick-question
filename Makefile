@@ -15,7 +15,8 @@ LDFLAGS += -fsanitize=address,undefined
 endif
 
 OBJ = $(B)/buf.o $(B)/config.o $(B)/log.o $(B)/prompt.o $(B)/proc.o $(B)/http.o \
-      $(B)/mcp.o $(B)/tools.o $(B)/openai.o $(B)/claude.o
+      $(B)/mcp.o $(B)/tools.o $(B)/openai.o $(B)/claude.o \
+      $(B)/history.o $(B)/toolserver.o
 HDR = $(wildcard src/*.h)
 
 all: $(BIN)
