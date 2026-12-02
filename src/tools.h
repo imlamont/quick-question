@@ -35,6 +35,15 @@ int tools_flag(const char *name);
  * stopped by the absence of one. */
 void tools_skip_approval(void);
 
+/* The longest an approval prompt waits for an answer before counting it as no. */
+#define APPROVAL_TIMEOUT_MS (120 * 1000)
+
+/* Tell fd about every approval prompt put to the terminal: "ask" as it is put,
+ * then, on a line of its own, the milliseconds it took to answer. Only qq's
+ * tool server sets this, so that qq, which is waiting on claude, can stop
+ * counting -t while the user decides. */
+void tools_report_approvals(int fd);
+
 enum { TOOLS_ANSWER_NO = 0, TOOLS_ANSWER_YES = 1, TOOLS_ANSWER_TIMEOUT = -2 };
 
 /* Read one y/N answer from fd, waiting at most timeout_ms. End of input counts

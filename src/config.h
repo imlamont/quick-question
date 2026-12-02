@@ -13,7 +13,7 @@ struct profile {
 	const char *gateway;
 	const char *name;          /* the model's name in the config, as typed after "gateway/" */
 	const char *model;         /* the id sent to the API ("id", else name) */
-	const char *endpoint;
+	const char *endpoint;      /* NULL for claude_code */
 	const char *api_key_env;
 	const char *gateway_prompt; /* gateway's "system_prompt" */
 	const char *system_prompt;  /* model's "system_prompt" */
@@ -23,6 +23,7 @@ struct profile {
 	int tools;                 /* TOOLS_* mask that -r, -w and -x are allowed to use */
 	int allow_danger;          /* what -y requires */
 	const struct cJSON *mcp_servers; /* non-empty array of names, or NULL */
+	int claude_code;           /* ask through `claude -p` instead of endpoint */
 };
 
 struct config {

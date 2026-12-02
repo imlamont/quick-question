@@ -39,7 +39,7 @@ install on Ubuntu 24.04 or newer and comparable Debian releases. `apt`
 installs the libcurl and cJSON libraries they need.
 
 ```sh
-sudo apt install ./quick-question_0.4.0-1_amd64.deb
+sudo apt install ./quick-question_0.5.0-1_amd64.deb
 qq -v
 ```
 
@@ -331,6 +331,43 @@ point `endpoint` at the host's gateway address
 address can change when Windows reboots, so mirrored networking is the more
 durable option.
 
+### Claude Code
+
+A gateway with `"claude_code": true` has no endpoint. Each question runs the
+Claude Code CLI, `claude -p`, which answers using whatever account `claude` is
+already signed in with, so `claude` has to be installed and on `PATH`:
+
+```json
+"claude": {
+  "claude_code": true,
+  "default_model": "sonnet",
+  "timeout": 300,
+  "tools": ["read", "write", "exec"],
+  "models": { "haiku": {}, "sonnet": {}, "opus": {} }
+}
+```
+
+A model's `id` (or its name) is passed as `claude --model`, so Claude Code's
+aliases (`haiku`, `sonnet`, `opus`) and full model names both work. The system
+prompt replaces Claude Code's own, and the prompt and any piped input go to
+`claude` on stdin. Claude Code's tools, MCP servers, slash commands and saved
+sessions are all turned off for the call, so it answers like any other model.
+It still reads your `CLAUDE.md` files, as `claude` always does.
+
+`-r`, `-w`, `-x` and `-y` work here as on any gateway, once the gateway grants
+them with `tools` and `allow_danger`. Claude doesn't get Claude Code's own
+tools. Instead `claude` starts `qq --tool-server` as its only MCP server, and
+that is `qq` running its own tools: the same approval questions on the
+terminal, the same limits, and the same lines on stderr and in the `-L` log.
+Time spent answering a question doesn't count against `-t`. A model that is
+still calling tools after 20 rounds is stopped, as on other gateways.
+
+`claude -p` has no way to pass on sampling settings, and LiteLLM MCP servers
+are only reachable through LiteLLM, so a `claude_code` gateway can't have
+`endpoint`, `api_key_env`, `temperature`, `max_tokens` or `mcp_servers`.
+Answers take a few seconds longer than a direct API call, because each one
+starts `claude` afresh.
+
 ### Top level
 
 | Key | Meaning |
@@ -349,7 +386,8 @@ same string).
 
 | Key | Meaning |
 |---|---|
-| `endpoint` | Base URL; `/chat/completions` is added unless it's already there. **Required.** |
+| `endpoint` | Base URL; `/chat/completions` is added unless it's already there. **Required**, except on a `claude_code` gateway. |
+| `claude_code` | `true` makes this a Claude Code gateway: questions go to `claude -p` instead of an endpoint (see [Claude Code](#claude-code)) |
 | `models` | The models on this gateway, an object keyed by the name you type. **Required**, and needs at least one. |
 | `default_model` | The model used when only the gateway is named (`-p litellm`); the first one listed if omitted |
 | `api_key_env` | Name of the environment variable that holds the key, sent as `Authorization: Bearer`. Keys never go in the file, and naming a variable that is unset or empty is an error (exit 2) when a model on the gateway is used. Omit it for an endpoint that needs no auth. |

@@ -219,9 +219,14 @@ static void note(const char *name, const char *arg)
 
 /* Waiting at a prompt doesn't count against -t, so without a limit an
  * unattended run would wait for an answer forever. */
-#define APPROVAL_TIMEOUT_MS (120 * 1000)
 
 static int skip_approval;
+static int report_fd = -1;
+
+void tools_report_approvals(int fd)
+{
+	report_fd = fd;
+}
 
 void tools_skip_approval(void)
 {
@@ -273,6 +278,8 @@ static int confirm(const char *question, long long *waited_ms)
 		log_printf("approval no-terminal");
 		return -1;
 	}
+	if (report_fd >= 0)
+		dprintf(report_fd, "ask\n");
 	dprintf(fd, "\n%s\nAllow? [y/N] ", question);
 	r = tools_read_answer(fd, APPROVAL_TIMEOUT_MS);
 	if (r == TOOLS_ANSWER_TIMEOUT)
@@ -281,6 +288,8 @@ static int confirm(const char *question, long long *waited_ms)
 	close(fd);
 	spent = proc_now_ms() - start;
 	*waited_ms += spent;
+	if (report_fd >= 0)
+		dprintf(report_fd, "%lld\n", spent);
 	log_printf("approval %s after %lldms",
 		   r == TOOLS_ANSWER_YES ? "yes" : r == TOOLS_ANSWER_TIMEOUT ? "timeout" : "no",
 		   spent);
