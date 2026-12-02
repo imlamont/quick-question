@@ -117,6 +117,14 @@ cat >"$T/config.json" <<EOF
         "cc-readonly": { "id": "cc-tool", "tools": ["read"] }
       }
     },
+    "ccw": {
+      "claude_code": true, "web_search": true, "tools": ["read"],
+      "models": {
+        "cc-web": { "id": "cc-answer" },
+        "cc-noweb": { "id": "cc-answer", "web_search": false },
+        "cc-webtool": { "id": "cc-tool" }
+      }
+    },
     "ccd": {
       "claude_code": true, "tools": ["read", "write", "exec"], "allow_danger": true,
       "models": { "cc-danger": { "id": "cc-tool" } }
@@ -156,7 +164,7 @@ out_has "-h usage flags" "qq [-hclrvwxy]"
 out_has "-h lists -l" "-l          list models and what each may do"
 out_lacks "-h has no -m" "-m model"
 out_has "-h explains -p" "gateway/model, or just model"
-q -v;                 expect_rc "-v" 0; out_is "-v" "qq 0.5.0"
+q -v;                 expect_rc "-v" 0; out_is "-v" "qq 0.6.0"
 
 q -l;                 expect_rc "-l" 0
 # One line per model, padded to a column, the default starred, permissions shown.
@@ -452,6 +460,7 @@ out_has "-L logs the response" "response 200 "
 q -L "$T/cc.log" -p cc-answer hello there
 out=$(<"$T/cc.log")
 out_has "-L marks a claude_code model" "model cc/cc-answer id=cc-answer endpoint=claude-code"
+out_has "-L logs web_search" "mcp=0 web_search=0"
 out_has "-L logs the claude run" "claude-run claude -p --model cc-answer"
 out_has "-L logs claude's prompt" "claude-prompt hello there"
 out_has "-L logs claude's output" 'claude-output {"type": "result"'
@@ -619,6 +628,16 @@ bad "claude_code granting mcp" '{"gateways": {"a": {"claude_code": true, "mcp_se
 	'a "claude_code" gateway cannot grant "mcp_servers"'
 bad "claude_code model widening tools" '{"gateways": {"a": {"claude_code": true, "models": {"m": {"tools": ["read"]}}}}}' \
 	'"tools" lists "read", which gateway "a" does not allow'
+bad "web_search on an HTTP gateway" "{\"gateways\": {\"a\": {$G, \"web_search\": true, \"models\": {\"m\": {}}}}}" \
+	'gateway "a": "web_search" needs "claude_code": true'
+bad "web_search off on an HTTP gateway" "{\"gateways\": {\"a\": {$G, \"web_search\": false, \"models\": {\"m\": {}}}}}" \
+	'gateway "a": "web_search" needs "claude_code": true'
+bad "web_search on an HTTP gateway's model" "{\"gateways\": {\"a\": {$G, \"models\": {\"m\": {\"web_search\": false}}}}}" \
+	'model "a/m": "web_search" needs "claude_code": true'
+bad "model widens web_search" '{"gateways": {"a": {"claude_code": true, "models": {"m": {"web_search": true}}}}}' \
+	'model "a/m": "web_search" is true, but gateway "a" does not allow it'
+bad "web_search not a boolean" '{"gateways": {"a": {"claude_code": true, "web_search": "yes", "models": {"m": {}}}}}' \
+	'"web_search" must be true or false'
 bad "claude_code not a boolean" '{"gateways": {"a": {"claude_code": "yes", "models": {"m": {}}}}}' \
 	'"claude_code" must be true or false'
 
@@ -655,6 +674,22 @@ expect_rc "claude missing" 1; out_has "claude missing" "claude not found: instal
 q -l;  out_line "-l lists a claude_code model" cc/cc-answer "tools=none  mcp=none  danger=no"
 out_line "-l lists a claude_code model's tools" cct/cc-tool "tools=read,write,exec  mcp=none  danger=no"
 out_line "-l lists a claude_code model's allow_danger" ccd/cc-danger "tools=read,write,exec  mcp=none  danger=yes"
+out_line "-l shows web_search" ccw/cc-web "tools=read  mcp=none  danger=no  web_search=yes"
+out_line "-l shows web_search turned off" ccw/cc-noweb "tools=read  mcp=none  danger=no"
+
+# web_search: true gives claude its own WebSearch, and nothing else of Claude Code's.
+q -p cc-web hi;                          expect_rc "web_search" 0
+out=$(claude_flag --tools);              out_is "web_search turns on WebSearch only" "WebSearch"
+out=$(claude_flag --allowedTools);       out_is "WebSearch is pre-approved" "WebSearch"
+q -p cc-noweb hi
+out=$(claude_flag --tools);              out_is "a model can turn web_search off" ""
+out=$(claude_run '"--allowedTools" in d["argv"]'); out_is "nothing pre-approved without tools" "False"
+q -p cc-answer hi
+out=$(claude_flag --tools);              out_is "web_search is off unless set" ""
+qws -p cc-webtool -r 'LIST'
+expect_rc "web_search with -r" 0; out_is "qq's tools still offered with web_search" "TOOLS read_file,list_directory,search_files"
+out=$(claude_flag --tools);              out_is "web_search with -r: Claude Code's tools" "WebSearch"
+out=$(claude_flag --allowedTools);       out_is "web_search with -r: both approved" "mcp__qq__*,WebSearch"
 
 # --- claude_code gateway with -r/-w/-x/-y (qq --tool-server) ---------------------
 # The mock claude talks MCP to the tool server named in --mcp-config. Its

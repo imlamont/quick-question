@@ -190,12 +190,12 @@ int main(int argc, char **argv)
 
 	if (config_profile(&cfg, opt_model, &prof, err, sizeof err))
 		goto fail;
-	log_printf("model %s/%s id=%s endpoint=%s tools=%s%s%s allowed=%s%s%s mcp=%d", prof.gateway,
+	log_printf("model %s/%s id=%s endpoint=%s tools=%s%s%s allowed=%s%s%s mcp=%d web_search=%d", prof.gateway,
 		   prof.name, prof.model, prof.claude_code ? "claude-code" : prof.endpoint, opt_tools & TOOLS_READ ? "r" : "",
 		   opt_tools & TOOLS_WRITE ? "w" : "", opt_tools & TOOLS_EXEC ? "x" : "",
 		   prof.tools & TOOLS_READ ? "r" : "", prof.tools & TOOLS_WRITE ? "w" : "",
 		   prof.tools & TOOLS_EXEC ? "x" : "",
-		   prof.mcp_servers ? cJSON_GetArraySize(prof.mcp_servers) : 0);
+		   prof.mcp_servers ? cJSON_GetArraySize(prof.mcp_servers) : 0, prof.web_search);
 	/* Said plainly rather than ignored: the flag was asked for on purpose. */
 	if (opt_tools & ~prof.tools) {
 		static const struct { int flag; char letter; const char *name; } cats[] = {

@@ -1,4 +1,4 @@
-.TH QQ 1 "2026-12-01" "qq 0.5.0" "User Commands"
+.TH QQ 1 "2026-12-02" "qq 0.6.0" "User Commands"
 .SH NAME
 qq \- ask an AI model a quick question
 .SH SYNOPSIS
@@ -420,6 +420,11 @@ like any other, but may not set
 .B max_tokens
 or
 .BR mcp_servers .
+.B "\(dqweb_search\(dq: true"
+on such a gateway lets its models use Claude Code's own WebSearch tool, without
+asking; a model may set it to
+.B false
+to opt out, and any other gateway that sets it is a configuration error.
 .B \-\-tool\-server
 is started by
 .BR claude ,

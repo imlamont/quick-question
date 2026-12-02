@@ -24,6 +24,7 @@ struct profile {
 	int allow_danger;          /* what -y requires */
 	const struct cJSON *mcp_servers; /* non-empty array of names, or NULL */
 	int claude_code;           /* ask through `claude -p` instead of endpoint */
+	int web_search;            /* claude_code only: let claude use its WebSearch */
 };
 
 struct config {

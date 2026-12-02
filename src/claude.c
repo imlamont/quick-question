@@ -198,7 +198,11 @@ char *claude_ask(const struct profile *p, const char *system, const char *user,
 	 * 1 MiB, past the kernel's limit on a single argument. */
 	const char *argv[24] = {
 		"claude", "-p", "--model", p->model, "--system-prompt", system,
-		"--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+		/* Claude Code's own tools stay off, except WebSearch when the config
+		 * asks for it: it runs on Anthropic's side and can't touch this
+		 * machine, unlike the rest, which would bypass qq's approvals. */
+		"--tools", p->web_search ? "WebSearch" : "",
+		"--strict-mcp-config", "--disable-slash-commands",
 		"--no-session-persistence", "--output-format", "json",
 	};
 	const cJSON *result, *is_error, *subtype, *errors;
@@ -208,6 +212,7 @@ char *claude_ask(const struct profile *p, const char *system, const char *user,
 	struct proc pr = {0};
 	cJSON *root = NULL;
 	char *answer = NULL, *config = NULL, turns[16];
+	struct buf allowed = {0};
 	size_t argc = 13, nwatch = 0;
 	int r;
 
@@ -221,14 +226,20 @@ char *claude_ask(const struct profile *p, const char *system, const char *user,
 		snprintf(turns, sizeof turns, "%d", QQ_MAX_TOOL_ROUNDS + 1);
 		argv[argc++] = "--mcp-config";
 		argv[argc++] = config;
-		argv[argc++] = "--allowedTools";
-		argv[argc++] = "mcp__qq__*";
+		buf_puts(&allowed, "mcp__qq__*");
 		argv[argc++] = "--max-turns";
 		argv[argc++] = turns;
 		watch[0] = (struct proc_watch){ .fd = ch[0].fd, .ready = relay_stderr };
 		watch[1] = (struct proc_watch){ .fd = ch[1].fd, .ready = add_wait, .arg = &ch[1].pending };
 		nwatch = 2;
 		log_text("claude-mcp-config", config, strlen(config));
+	}
+	/* claude -p can't ask, so whatever it may use is approved here. */
+	if (p->web_search)
+		buf_appendf(&allowed, "%sWebSearch", allowed.len ? "," : "");
+	if (allowed.len) {
+		argv[argc++] = "--allowedTools";
+		argv[argc++] = allowed.data;
 	}
 	argv[argc] = NULL;
 
@@ -291,5 +302,6 @@ out:
 	if (t->enabled)
 		close_channels(&dir, ch);
 	free(config);
+	buf_free(&allowed);
 	return answer;
 }

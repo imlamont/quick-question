@@ -167,10 +167,16 @@ Report actual test output. Don't claim a result you didn't run.
     `temperature` and `max_tokens` on the gateway or its models, and
     `parse_gateway` rejects `mcp_servers`. `tools` and `allow_danger` are
     granted and narrowed as on any gateway.
-  - Claude Code's own tools stay off (`--tools ""`, `--strict-mcp-config`),
-    always. They would read, write and run things without qq's approval
-    prompts. `-r`/`-w`/`-x` give claude qq's tools instead, through the tool
-    server below.
+  - Claude Code's own tools stay off (`--tools ""`, `--strict-mcp-config`).
+    They would read, write and run things without qq's approval prompts.
+    `-r`/`-w`/`-x` give claude qq's tools instead, through the tool server
+    below. The one exception is `"web_search": true` (gateway grants, model
+    may only set `false`, an error on any non-`claude_code` gateway), which
+    passes `--tools WebSearch` and adds `WebSearch` to `--allowedTools`:
+    WebSearch runs on Anthropic's side and touches nothing on this machine.
+    The owner chose this one switch over a general list of Claude Code tools;
+    don't widen it to other built-ins (WebFetch included: it runs locally and
+    can reach the LAN) without being asked.
 - **Tool server** (`qq --tool-server`, `src/toolserver.c`), for a
   `claude_code` model run with `-r`/`-w`/`-x`:
   - `claude.c` passes `--mcp-config` naming this qq (`self_path` in `qq.c`:
