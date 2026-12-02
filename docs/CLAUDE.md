@@ -167,10 +167,25 @@ Report actual test output. Don't claim a result you didn't run.
     `temperature` and `max_tokens` on the gateway or its models, and
     `parse_gateway` rejects `mcp_servers`. `tools` and `allow_danger` are
     granted and narrowed as on any gateway.
-  - Claude Code's own tools stay off (`--tools ""`, `--strict-mcp-config`),
-    always. They would read, write and run things without qq's approval
-    prompts. `-r`/`-w`/`-x` give claude qq's tools instead, through the tool
-    server below.
+  - Claude Code's own tools stay off (`--tools ""`, `--strict-mcp-config`).
+    They would read, write and run things without qq's approval prompts.
+    `-r`/`-w`/`-x` give claude qq's tools instead, through the tool server
+    below. The one exception is `"web_search": true` (gateway grants, model
+    may only set `false`, an error on any non-`claude_code` gateway), which
+    passes `--tools WebSearch` and adds `WebSearch` to `--allowedTools`:
+    WebSearch runs on Anthropic's side and touches nothing on this machine.
+    The owner chose this one switch over a general list of Claude Code tools;
+    don't widen it to other built-ins (WebFetch included: it runs locally and
+    can reach the LAN) without being asked.
+  - `"claude_md": false` (gateway or model, either way, an error on other
+    gateways) makes `claude.c` `setenv` `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`
+    before running claude. Undocumented, found in the claude binary and
+    checked with 2.1.334. `--safe-mode` also skips CLAUDE.md but drops
+    `--mcp-config` servers, killing the tool server, so don't switch to it.
+    `--bare` would too, and also ignores the signed-in account. Claude only
+    reads project CLAUDE.md files in folders it trusts, so a test of this
+    from `/tmp` proves nothing; and a claude started from inside a Claude Code
+    session (CLAUDECODE=1) is not a fair test either.
 - **Tool server** (`qq --tool-server`, `src/toolserver.c`), for a
   `claude_code` model run with `-r`/`-w`/`-x`:
   - `claude.c` passes `--mcp-config` naming this qq (`self_path` in `qq.c`:

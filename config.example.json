@@ -32,6 +32,7 @@
       "default_model": "sonnet",
       "timeout": 300,
       "tools": ["read"],
+      "web_search": true,
       "models": { "haiku": {}, "sonnet": {}, "opus": {} }
     }
   }

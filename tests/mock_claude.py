@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Stand-in for the Claude Code CLI, put first on PATH as `claude` by run.sh.
 
-Appends {"argv": [...], "stdin": "..."} to $QQ_MOCK_CLAUDE_LOG for every run,
+Appends {"argv": [...], "stdin": "...", "no_claude_md": <CLAUDE_CODE_DISABLE_CLAUDE_MDS
+or null>} to $QQ_MOCK_CLAUDE_LOG for every run,
 then behaves according to the --model it was given:
   cc-error     a JSON result with is_error set, exit 1 (what claude does for a bad model)
   cc-junk      no JSON at all, a line on stderr, exit 1
@@ -25,7 +26,8 @@ import time
 argv = sys.argv[1:]
 stdin = sys.stdin.read()
 with open(os.environ["QQ_MOCK_CLAUDE_LOG"], "a") as log:
-    log.write(json.dumps({"argv": argv, "stdin": stdin}) + "\n")
+    log.write(json.dumps({"argv": argv, "stdin": stdin,
+                          "no_claude_md": os.environ.get("CLAUDE_CODE_DISABLE_CLAUDE_MDS")}) + "\n")
 
 
 def flag(name):
