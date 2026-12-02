@@ -353,7 +353,14 @@ aliases (`haiku`, `sonnet`, `opus`) and full model names both work. The system
 prompt replaces Claude Code's own, and the prompt and any piped input go to
 `claude` on stdin. Claude Code's tools, MCP servers, slash commands and saved
 sessions are all turned off for the call, so it answers like any other model.
-It still reads your `CLAUDE.md` files, as `claude` always does.
+It still reads `CLAUDE.md` files, as `claude` always does, unless the gateway
+or model says `"claude_md": false`: the one in your home directory's `.claude`
+folder, and in folders Claude Code trusts, the ones in the current directory
+and above it. So the same question can get a different answer depending on
+where you ask it. `claude` has no option for this that keeps qq's tools working,
+so `"claude_md": false` sets `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` for it, an
+undocumented variable checked with Claude Code 2.1.334; a later version could
+ignore it.
 
 `-r`, `-w`, `-x` and `-y` work here as on any gateway, once the gateway grants
 them with `tools` and `allow_danger`. Claude doesn't get Claude Code's own
@@ -398,6 +405,7 @@ same string).
 | `endpoint` | Base URL; `/chat/completions` is added unless it's already there. **Required**, except on a `claude_code` gateway. |
 | `claude_code` | `true` makes this a Claude Code gateway: questions go to `claude -p` instead of an endpoint (see [Claude Code](#claude-code)) |
 | `web_search` | `true` lets a `claude_code` gateway's models use Claude Code's own web search; off unless set |
+| `claude_md` | `false` stops `claude` reading `CLAUDE.md` files on a `claude_code` gateway; it reads them unless set |
 | `models` | The models on this gateway, an object keyed by the name you type. **Required**, and needs at least one. |
 | `default_model` | The model used when only the gateway is named (`-p litellm`); the first one listed if omitted |
 | `api_key_env` | Name of the environment variable that holds the key, sent as `Authorization: Bearer`. Keys never go in the file, and naming a variable that is unset or empty is an error (exit 2) when a model on the gateway is used. Omit it for an endpoint that needs no auth. |
@@ -419,6 +427,7 @@ A model is an entry in a gateway's `models`. Its key is the name you type with
 | `mcp_servers` | A subset of the gateway's `mcp_servers`. Leave it out to inherit all of them; `[]` means none. |
 | `allow_danger` | May only be `false`, to opt out of a gateway that allows `-y` |
 | `web_search` | May only be `false`, to opt out of a `claude_code` gateway's web search |
+| `claude_md` | Override the `claude_code` gateway's `claude_md`, either way |
 
 A model that lists something its gateway doesn't grant is a configuration error
 (exit 2), not something quietly ignored. So is a misspelt key, a retired one

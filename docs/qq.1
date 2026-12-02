@@ -425,6 +425,14 @@ on such a gateway lets its models use Claude Code's own WebSearch tool, without
 asking; a model may set it to
 .B false
 to opt out, and any other gateway that sets it is a configuration error.
+.B "\(dqclaude_md\(dq: false"
+on such a gateway or model stops
+.B claude
+reading
+.B CLAUDE.md
+files, by setting the undocumented variable
+.BR CLAUDE_CODE_DISABLE_CLAUDE_MDS ;
+otherwise it reads them as usual.
 .B \-\-tool\-server
 is started by
 .BR claude ,

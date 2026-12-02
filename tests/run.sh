@@ -107,7 +107,15 @@ cat >"$T/config.json" <<EOF
       "claude_code": true, "system_prompt": "CC-STEER",
       "models": {
         "cc-answer": {}, "cc-alias": { "id": "opus" }, "cc-error": {}, "cc-junk": {},
-        "cc-slow": {}, "cc-empty": {}
+        "cc-slow": {}, "cc-empty": {},
+        "cc-nomd": { "id": "cc-answer", "claude_md": false }
+      }
+    },
+    "ccm": {
+      "claude_code": true, "claude_md": false, "tools": ["read"],
+      "models": {
+        "cc-gwnomd": { "id": "cc-answer" }, "cc-backmd": { "id": "cc-answer", "claude_md": true },
+        "cc-mdtool": { "id": "cc-tool" }
       }
     },
     "cct": {
@@ -148,6 +156,7 @@ unset QQ_MISSING_KEY
 mkdir "$T/bin"
 ln -s "$HERE/mock_claude.py" "$T/bin/claude"
 export PATH="$T/bin:$PATH" QQ_MOCK_CLAUDE_LOG="$T/claude.log"
+unset CLAUDE_CODE_DISABLE_CLAUDE_MDS
 # claude_run EXPR: evaluate EXPR on the newest run, d["argv"] or d["stdin"]
 claude_run() {
 	python3 -c 'import json, sys
@@ -638,6 +647,12 @@ bad "model widens web_search" '{"gateways": {"a": {"claude_code": true, "models"
 	'model "a/m": "web_search" is true, but gateway "a" does not allow it'
 bad "web_search not a boolean" '{"gateways": {"a": {"claude_code": true, "web_search": "yes", "models": {"m": {}}}}}' \
 	'"web_search" must be true or false'
+bad "claude_md on an HTTP gateway" "{\"gateways\": {\"a\": {$G, \"claude_md\": false, \"models\": {\"m\": {}}}}}" \
+	'gateway "a": "claude_md" needs "claude_code": true'
+bad "claude_md on an HTTP gateway's model" "{\"gateways\": {\"a\": {$G, \"models\": {\"m\": {\"claude_md\": true}}}}}" \
+	'model "a/m": "claude_md" needs "claude_code": true'
+bad "claude_md not a boolean" '{"gateways": {"a": {"claude_code": true, "claude_md": "no", "models": {"m": {}}}}}' \
+	'"claude_md" must be true or false'
 bad "claude_code not a boolean" '{"gateways": {"a": {"claude_code": "yes", "models": {"m": {}}}}}' \
 	'"claude_code" must be true or false'
 
@@ -676,6 +691,22 @@ out_line "-l lists a claude_code model's tools" cct/cc-tool "tools=read,write,ex
 out_line "-l lists a claude_code model's allow_danger" ccd/cc-danger "tools=read,write,exec  mcp=none  danger=yes"
 out_line "-l shows web_search" ccw/cc-web "tools=read  mcp=none  danger=no  web_search=yes"
 out_line "-l shows web_search turned off" ccw/cc-noweb "tools=read  mcp=none  danger=no"
+out_line "-l shows claude_md off" ccm/cc-gwnomd "tools=read  mcp=none  danger=no  claude_md=no"
+out_line "-l shows claude_md turned back on" ccm/cc-backmd "tools=read  mcp=none  danger=no"
+
+# claude_md: false sets the variable claude reads; otherwise it isn't set.
+q -p cc-answer hi
+out=$(claude_run 'd["no_claude_md"]');   out_is "CLAUDE.md is claude's own business by default" "None"
+q -p cc-nomd hi;                         expect_rc "claude_md off on a model" 0
+out=$(claude_run 'd["no_claude_md"]');   out_is "a model can turn CLAUDE.md off" "1"
+q -p cc-gwnomd hi
+out=$(claude_run 'd["no_claude_md"]');   out_is "a gateway can turn CLAUDE.md off" "1"
+q -p cc-backmd hi
+out=$(claude_run 'd["no_claude_md"]');   out_is "a model can turn CLAUDE.md back on" "None"
+qws -p cc-mdtool -r 'LIST'
+expect_rc "claude_md off with the tool server" 0
+out_is "the tool server works with CLAUDE.md off" "TOOLS read_file,list_directory,search_files"
+out=$(claude_run 'd["no_claude_md"]');   out_is "claude_md off with the tool server" "1"
 
 # web_search: true gives claude its own WebSearch, and nothing else of Claude Code's.
 q -p cc-web hi;                          expect_rc "web_search" 0

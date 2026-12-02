@@ -97,17 +97,18 @@ struct gateway {
 	int allow_danger;
 	int claude_code;          /* asks through `claude -p`, not an endpoint */
 	int web_search;           /* claude_code only: Claude Code's WebSearch */
+	int claude_md;            /* claude_code only: let claude read CLAUDE.md */
 	const cJSON *models;
 };
 
 static const char *const gateway_keys[] = {
 	"endpoint", "api_key_env", "default_model", "system_prompt", "temperature",
 	"max_tokens", "timeout", "tools", "mcp_servers", "allow_danger", "models",
-	"claude_code", "web_search", NULL
+	"claude_code", "web_search", "claude_md", NULL
 };
 static const char *const model_keys[] = {
 	"id", "system_prompt", "temperature", "max_tokens", "timeout", "tools",
-	"mcp_servers", "allow_danger", "web_search", NULL
+	"mcp_servers", "allow_danger", "web_search", "claude_md", NULL
 };
 
 static const struct { const char *name; int flag; } categories[] = {
@@ -243,7 +244,7 @@ static int parse_gateway(const cJSON *obj, struct gateway *g, char *err, size_t 
 {
 	char where[256];
 
-	*g = (struct gateway){ .name = obj->string };
+	*g = (struct gateway){ .name = obj->string, .claude_md = 1 };
 	snprintf(where, sizeof where, "gateway \"%s\": ", g->name);
 	if (!*g->name || strchr(g->name, '/'))
 		return fail(err, errlen, "gateway name \"%s\" must not be empty or contain \"/\"",
@@ -258,7 +259,8 @@ static int parse_gateway(const cJSON *obj, struct gateway *g, char *err, size_t 
 	    get_servers(obj, &g->mcp_servers, where, err, errlen) ||
 	    get_bool(obj, "allow_danger", &g->allow_danger, where, err, errlen) ||
 	    get_bool(obj, "claude_code", &g->claude_code, where, err, errlen) ||
-	    get_bool(obj, "web_search", &g->web_search, where, err, errlen))
+	    get_bool(obj, "web_search", &g->web_search, where, err, errlen) ||
+	    get_bool(obj, "claude_md", &g->claude_md, where, err, errlen))
 		return -1;
 	if (g->tools < 0)
 		g->tools = 0; /* a gateway grants only what it lists */
@@ -279,6 +281,8 @@ static int parse_gateway(const cJSON *obj, struct gateway *g, char *err, size_t 
 	 * Code's own WebSearch, which only claude has. */
 	if (!g->claude_code && cJSON_GetObjectItemCaseSensitive(obj, "web_search"))
 		return fail(err, errlen, "%s\"web_search\" needs \"claude_code\": true", where);
+	if (!g->claude_code && cJSON_GetObjectItemCaseSensitive(obj, "claude_md"))
+		return fail(err, errlen, "%s\"claude_md\" needs \"claude_code\": true", where);
 	g->models = cJSON_GetObjectItemCaseSensitive(obj, "models");
 	if (!cJSON_IsObject(g->models) || !g->models->child)
 		return fail(err, errlen, "%sa gateway requires a \"models\" object with a model in it",
@@ -295,7 +299,7 @@ static int parse_model(const struct config *c, const struct gateway *g, const cJ
 	const cJSON *servers, *it, *s;
 	const char *id;
 	char where[512];
-	int mask, danger = -1, search = -1;
+	int mask, danger = -1, search = -1, md = -1;
 
 	snprintf(where, sizeof where, "model \"%s/%s\": ", g->name, m->string);
 	if (!*m->string)
@@ -311,10 +315,13 @@ static int parse_model(const struct config *c, const struct gateway *g, const cJ
 	    get_servers(m, &servers, where, err, errlen) ||
 	    get_bool(m, "allow_danger", &danger, where, err, errlen) ||
 	    get_bool(m, "web_search", &search, where, err, errlen) ||
+	    get_bool(m, "claude_md", &md, where, err, errlen) ||
 	    (g->claude_code && check_claude_code(m, where, err, errlen)))
 		return -1;
 	if (!g->claude_code && search >= 0)
 		return fail(err, errlen, "%s\"web_search\" needs \"claude_code\": true", where);
+	if (!g->claude_code && md >= 0)
+		return fail(err, errlen, "%s\"claude_md\" needs \"claude_code\": true", where);
 
 	/* A model may narrow what its gateway grants, never widen it. */
 	for (size_t i = 0; mask >= 0 && i < NCATEGORIES; i++)
@@ -357,6 +364,8 @@ static int parse_model(const struct config *c, const struct gateway *g, const cJ
 		.mcp_servers = servers ? servers : g->mcp_servers,
 		.claude_code = g->claude_code,
 		.web_search = search >= 0 ? search : g->web_search,
+		/* Not a permission, so a model may set it either way. */
+		.claude_md = md >= 0 ? md : g->claude_md,
 	};
 	if (p->mcp_servers && !cJSON_GetArraySize(p->mcp_servers))
 		p->mcp_servers = NULL;
@@ -646,10 +655,11 @@ void config_list(const struct config *c, const char *sel, struct buf *out)
 			buf_appendf(&name, "%s/%s", g->string, m->string);
 			join_tools(p.tools, &tools);
 			join_servers(p.mcp_servers, &mcp);
-			buf_appendf(out, "%s%-*s  tools=%s  mcp=%s  danger=%s%s\n",
+			buf_appendf(out, "%s%-*s  tools=%s  mcp=%s  danger=%s%s%s\n",
 				    g == active_g && m == active_m ? "* " : "  ", (int)width,
 				    name.data, tools.data, mcp.data, p.allow_danger ? "yes" : "no",
-				    p.web_search ? "  web_search=yes" : "");
+				    p.web_search ? "  web_search=yes" : "",
+				    p.claude_code && !p.claude_md ? "  claude_md=no" : "");
 			buf_free(&name);
 			buf_free(&tools);
 			buf_free(&mcp);

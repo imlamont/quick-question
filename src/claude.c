@@ -243,7 +243,16 @@ char *claude_ask(const struct profile *p, const char *system, const char *user,
 	}
 	argv[argc] = NULL;
 
-	log_printf("claude-run claude -p --model %s", p->model);
+	/* "claude_md": false. claude has no flag for this that keeps MCP servers
+	 * (--safe-mode drops qq's tool server too), only this variable, which is
+	 * undocumented: checked with Claude Code 2.1.334. It goes into qq's own
+	 * environment, which claude and the tool server inherit; qq exits soon
+	 * after. An existing setting is left alone when claude_md is true. */
+	if (!p->claude_md)
+		setenv("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1", 1);
+
+	log_printf("claude-run claude -p --model %s%s", p->model,
+		   p->claude_md ? "" : " (CLAUDE.md off)");
 	log_text("claude-system", system, strlen(system));
 	log_text("claude-prompt", user, strlen(user));
 	r = proc_run_watch(argv, user, strlen(user), CLAUDE_OUTPUT_MAX,
