@@ -26,6 +26,12 @@
           "mcp_servers": []
         }
       }
+    },
+    "claude": {
+      "claude_code": true,
+      "default_model": "sonnet",
+      "timeout": 300,
+      "models": { "haiku": {}, "sonnet": {}, "opus": {} }
     }
   }
 }

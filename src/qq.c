@@ -1,4 +1,5 @@
 #include "buf.h"
+#include "claude.h"
 #include "config.h"
 #include "log.h"
 #include "openai.h"
@@ -170,7 +171,7 @@ int main(int argc, char **argv)
 	if (config_profile(&cfg, opt_model, &prof, err, sizeof err))
 		goto fail;
 	log_printf("model %s/%s id=%s endpoint=%s tools=%s%s%s allowed=%s%s%s mcp=%d", prof.gateway,
-		   prof.name, prof.model, prof.endpoint, opt_tools & TOOLS_READ ? "r" : "",
+		   prof.name, prof.model, prof.claude_code ? "claude-code" : prof.endpoint, opt_tools & TOOLS_READ ? "r" : "",
 		   opt_tools & TOOLS_WRITE ? "w" : "", opt_tools & TOOLS_EXEC ? "x" : "",
 		   prof.tools & TOOLS_READ ? "r" : "", prof.tools & TOOLS_WRITE ? "w" : "",
 		   prof.tools & TOOLS_EXEC ? "x" : "",
@@ -237,12 +238,16 @@ int main(int argc, char **argv)
 	log_printf("timeout %lds", timeout);
 
 	rc = 1;
-	if (curl_global_init(CURL_GLOBAL_DEFAULT)) {
-		snprintf(err, sizeof err, "curl initialization failed");
-		goto fail;
+	if (prof.claude_code) {
+		reply = claude_ask(&prof, sys.data, user.data, timeout, err, sizeof err);
+	} else {
+		if (curl_global_init(CURL_GLOBAL_DEFAULT)) {
+			snprintf(err, sizeof err, "curl initialization failed");
+			goto fail;
+		}
+		reply = openai_ask(&prof, sys.data, user.data, opt_tools, timeout, err, sizeof err);
+		curl_global_cleanup();
 	}
-	reply = openai_ask(&prof, sys.data, user.data, opt_tools, timeout, err, sizeof err);
-	curl_global_cleanup();
 	if (!reply)
 		goto fail;
 

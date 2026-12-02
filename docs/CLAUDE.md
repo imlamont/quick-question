@@ -25,12 +25,13 @@ Report actual test output. Don't claim a result you didn't run.
 
 ## Scope
 
-- `qq` has a single backend: OpenAI-compatible `/chat/completions` over
-  libcurl. **Don't add a backend that shells out to a vendor's command-line
-  assistant.** Such tools must not be used as a backend; their terms don't
-  permit this use.
-- There is no `backend` config key any more; OpenAI-compatible is the only
-  kind, so nothing selects it. Do not resurrect a `backend` key without being
+- `qq` has two ways to ask: OpenAI-compatible `/chat/completions` over
+  libcurl (`openai.c`), and, for a gateway with `"claude_code": true`, the
+  Claude Code CLI as `claude -p` (`claude.c`). The owner asked for the second
+  explicitly. Don't add other backends that shell out to a vendor's
+  command-line assistant without being asked.
+- There is no `backend` config key; `claude_code` is a gateway switch, not a
+  general backend selector. Do not resurrect a `backend` key without being
   asked.
 
 ## Installing, branches and versioning
@@ -57,15 +58,17 @@ Report actual test output. Don't claim a result you didn't run.
 | `src/config.c` | config path lookup, cJSON parse and validation of gateways and their models, the tools/mcp_servers/allow_danger narrowing rules, `config_profile` (selection), `config_list` (`-l`), `config_set_default` (mkstemp, fsync, rename; follows symlinks, keeps file mode; saves the qualified `gateway/model`) |
 | `src/prompt.c` | system-prompt layering, `-c` environment line, `<stdin>` wrapping, reply cleanup (`<think>` block, trimming) |
 | `src/openai.c` | builds the chat request and runs the tool loop (at most `QQ_MAX_TOOL_ROUNDS`). Local tool calls go to `tools_call`, others to `mcp_call`. Time spent at approval prompts extends the deadline. Keeps a `struct history` of local calls already answered, so repeats are replayed instead of redone. |
+| `src/claude.c` | `claude_ask` for `claude_code` gateways: runs `claude -p` through `proc_run` with Claude Code's tools, MCP, slash commands and sessions off, prompt on stdin, `--output-format json`, and turns `result`/`is_error`, stderr or the exit status into the answer or the error |
 | `src/http.c` | one reused libcurl handle, JSON POST, one deadline for the whole call, error-message extraction |
 | `src/mcp.c` | LiteLLM MCP: `tools` array, `<server>-<tool>` name mapping, `POST /mcp-rest/tools/call`, result text |
 | `src/tools.c` | local tools for `-r`/`-w`/`-x`: OpenAI function definitions, the prompt note, dispatch, `tools_inside_cwd` confinement, `/dev/tty` approval, previews with control characters scrubbed, stderr log |
-| `src/proc.c` | child processes for `run_command`: pipes, `fork`/`execvp`, `poll` loop, per-stream output cap, deadline, SIGTERM then SIGKILL; `proc_now_ms` monotonic clock |
+| `src/proc.c` | child processes for `run_command` and `claude -p`: pipes, `fork`/`execvp`, `poll` loop, per-stream output cap, deadline, SIGTERM then SIGKILL; `proc_now_ms` monotonic clock |
 | `src/log.c` | the `-L` debug log: one timestamped line per event, escaping, flushed per entry. A no-op until `log_open` succeeds, which is what lets the logging calls sit anywhere without a guard. |
 | `src/buf.c` | growable NUL-terminated buffer; out of memory is fatal |
 | `src/qq.h` | version, limits, default timeout, round cap |
 | `tests/unit.c` | CHECK/STREQ unit tests for buf, prompt, config, URLs, MCP, tool and log helpers |
 | `tests/run.sh` | integration tests against the real binary |
+| `tests/mock_claude.py` | stand-in `claude`, linked into `$T/bin` at the front of `PATH`; `--model` picks the behavior: `cc-error`, `cc-junk`, `cc-slow`, `cc-empty`, anything else replies `claude says <model>`. Each run's argv and stdin go to `$QQ_MOCK_CLAUDE_LOG`. |
 | `tests/mock_openai.py` | chat and MCP mock; `model` (the id qq sends, not a config key) picks the behavior: `empty`, `unauthorized`, `garbage`, `thinker`, `slow`, `tooler`, `twotools`, `looper`, `writeloop`, `readloop`, `mixloop`, `rereader`, the local-tool callers in `LOCAL`, anything else replies `hello from <model>`. Every request is appended to a JSON-lines log. |
 
 - **Debug log** (`src/log.c`, `-L`):
@@ -153,6 +156,25 @@ Report actual test output. Don't claim a result you didn't run.
     model id like `meta/llama-3` still works bare), then a bare model name
     (unique across gateways, or it's an error naming the candidates) or a bare
     gateway name (its `default_model`, or the first model listed).
+- **Claude Code gateways** (`"claude_code": true`):
+  - No endpoint: `qq.c` calls `claude_ask` instead of `openai_ask`, and curl is
+    never initialized. `struct profile` has `claude_code` set and `endpoint`
+    NULL; the `-L` model line says `endpoint=claude-code`.
+  - `claude -p` has no tool loop qq can drive and no sampling flags, so
+    `check_claude_code` in `config.c` rejects `endpoint`, `api_key_env`,
+    `temperature` and `max_tokens` on the gateway or its models, and
+    `parse_gateway` rejects granting `tools`, `mcp_servers` or `allow_danger`.
+    The existing narrowing rules then refuse `-r`/`-w`/`-x`/`-y`.
+  - Claude Code's own tools stay off (`--tools ""`, `--strict-mcp-config`).
+    Turning them on would let it read, write and run things without qq's
+    approval prompts, which is what the rules above protect.
+  - It can't use `--bare`: that mode reads only `ANTHROPIC_API_KEY`, never the
+    signed-in account, which is the whole point of the gateway.
+  - The prompt goes on stdin, because piped input can be up to 1 MiB, past the
+    kernel's per-argument limit. The system prompt is small and goes in argv.
+  - With `--output-format json`, claude prints one object even on failure,
+    with `is_error` set and the reason in `result`; that is shown as
+    `claude: <reason>`. Exit 127 from `proc_run`'s child means not on PATH.
 - **LiteLLM MCP loop**:
   - A model's effective `mcp_servers` (its own list if it set one, else its
     gateway's) are sent as
@@ -250,6 +272,10 @@ Report actual test output. Don't claim a result you didn't run.
 
   To make a mock model call a local tool, add an entry to `LOCAL` in
   `tests/mock_openai.py`.
+- Claude Code gateway: select a model on the `cc` gateway in the test config,
+  then check what `claude` was given with `claude_run 'EXPR'` (`d["argv"]`,
+  `d["stdin"]`) or `claude_flag --model`. A new behavior is a new `--model` in
+  `tests/mock_claude.py`. Tests never run the real `claude`.
 - Integration tests must not reach real services or touch files outside
   their temp directory. Use the mock. Real-endpoint checks are manual and
   recorded in docs/TESTING.md. Real LiteLLM runs may use up a daily upstream

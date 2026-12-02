@@ -95,12 +95,14 @@ struct gateway {
 	int tools;                /* TOOLS_* mask it grants */
 	const cJSON *mcp_servers; /* NULL when it lists none */
 	int allow_danger;
+	int claude_code;          /* asks through `claude -p`, not an endpoint */
 	const cJSON *models;
 };
 
 static const char *const gateway_keys[] = {
 	"endpoint", "api_key_env", "default_model", "system_prompt", "temperature",
-	"max_tokens", "timeout", "tools", "mcp_servers", "allow_danger", "models", NULL
+	"max_tokens", "timeout", "tools", "mcp_servers", "allow_danger", "models",
+	"claude_code", NULL
 };
 static const char *const model_keys[] = {
 	"id", "system_prompt", "temperature", "max_tokens", "timeout", "tools",
@@ -211,6 +213,24 @@ static int get_servers(const cJSON *obj, const cJSON **out, const char *where,
 	return 0;
 }
 
+/* `claude -p` has nowhere to send these, so a "claude_code" gateway, or one of
+ * its models, that sets one is a mistake to report rather than to drop. */
+static int check_claude_code(const cJSON *obj, const char *where, char *err, size_t errlen)
+{
+	static const char *const unused[] = {
+		"endpoint", "api_key_env", "temperature", "max_tokens", NULL
+	};
+
+	for (const char *const *k = unused; *k; k++) {
+		const cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, *k);
+
+		if (it && !cJSON_IsNull(it))
+			return fail(err, errlen, "%s\"%s\" cannot be used with \"claude_code\"",
+				    where, *k);
+	}
+	return 0;
+}
+
 /* True if item is the first member of obj with its name. cJSON keeps duplicate
  * keys but only ever finds the first, so a later one would be dead config. */
 static int first_of_name(const cJSON *obj, const cJSON *item)
@@ -235,14 +255,25 @@ static int parse_gateway(const cJSON *obj, struct gateway *g, char *err, size_t 
 	    get_tuning(obj, &g->tune, where, err, errlen) ||
 	    get_tools(obj, &g->tools, where, err, errlen) ||
 	    get_servers(obj, &g->mcp_servers, where, err, errlen) ||
-	    get_bool(obj, "allow_danger", &g->allow_danger, where, err, errlen))
+	    get_bool(obj, "allow_danger", &g->allow_danger, where, err, errlen) ||
+	    get_bool(obj, "claude_code", &g->claude_code, where, err, errlen))
 		return -1;
-	if (!g->endpoint)
-		return fail(err, errlen, "%sa gateway requires \"endpoint\"", where);
 	if (g->tools < 0)
 		g->tools = 0; /* a gateway grants only what it lists */
 	if (g->mcp_servers && !cJSON_GetArraySize(g->mcp_servers))
 		g->mcp_servers = NULL;
+	if (g->claude_code) {
+		/* qq's tools and MCP calls go through the chat completions loop, which
+		 * claude -p doesn't have; Claude Code's own tools are switched off. */
+		if (check_claude_code(obj, where, err, errlen))
+			return -1;
+		if (g->tools || g->mcp_servers || g->allow_danger)
+			return fail(err, errlen,
+				    "%sa \"claude_code\" gateway cannot grant \"%s\"", where,
+				    g->tools ? "tools" : g->mcp_servers ? "mcp_servers" : "allow_danger");
+	} else if (!g->endpoint) {
+		return fail(err, errlen, "%sa gateway requires \"endpoint\"", where);
+	}
 	g->models = cJSON_GetObjectItemCaseSensitive(obj, "models");
 	if (!cJSON_IsObject(g->models) || !g->models->child)
 		return fail(err, errlen, "%sa gateway requires a \"models\" object with a model in it",
@@ -273,7 +304,8 @@ static int parse_model(const struct config *c, const struct gateway *g, const cJ
 	    get_tuning(m, &t, where, err, errlen) ||
 	    get_tools(m, &mask, where, err, errlen) ||
 	    get_servers(m, &servers, where, err, errlen) ||
-	    get_bool(m, "allow_danger", &danger, where, err, errlen))
+	    get_bool(m, "allow_danger", &danger, where, err, errlen) ||
+	    (g->claude_code && check_claude_code(m, where, err, errlen)))
 		return -1;
 
 	/* A model may narrow what its gateway grants, never widen it. */
@@ -312,6 +344,7 @@ static int parse_model(const struct config *c, const struct gateway *g, const cJ
 		.tools = mask >= 0 ? mask : g->tools,
 		.allow_danger = danger >= 0 ? danger : g->allow_danger,
 		.mcp_servers = servers ? servers : g->mcp_servers,
+		.claude_code = g->claude_code,
 	};
 	if (p->mcp_servers && !cJSON_GetArraySize(p->mcp_servers))
 		p->mcp_servers = NULL;
